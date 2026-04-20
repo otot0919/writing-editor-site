@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>沉浸写作 Pro</title>
+  <style>
+    :root {
+      --bg-1: #0c121d; 
+      --bg-2: #131c2c;
+      --text: #e7ecf5; 
+      --accent: #9fb5d6;
+      --font: "Noto Sans SC", "PingFang SC", -apple-system, sans-serif;
+      --panel-bg: rgba(15, 23, 36, 0.85);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      font-family: var(--font); color: var(--text);
+      background: radial-gradient(1200px 800px at 20% 20%, var(--bg-2), var(--bg-1));
+      transition: background 1.5s ease, color 0.8s ease;
+    }
+
+    #scene-canvas {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none;
+    }
+
+    body.zen-mode .hide-on-zen {
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transform: translateY(-8px);
+    }
+
+    .hide-on-zen {
+      transition: opacity 1.2s ease, transform 1.2s ease;
+    }
+
+    .layout {
+      position: relative; z-index: 1; display: flex;
+      width: 100%; height: 100%; padding: 40px 24px;
+    }
+
+    .editor-container {
+      flex: 1; max-width: 800px; margin: 0 auto;
+      display: flex; flex-direction: column;
+    }
+
+    .toolbar {
+      display: flex; justify-content: space-between; align-items: center;
+      padding-bottom: 24px; opacity: 0.6;
+    }
+
+    .toolbar:hover { opacity: 1; }
+
+    .tools {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    }
+
+    .icon-btn {
+      background: transparent; border: none; color: var(--text);
+      cursor: pointer; padding: 8px; border-radius: 6px;
+      display: inline-flex; align-items: center; justify-content: center;
+      transition: 0.2s; opacity: 0.5; font-family: var(--font);
+    }
+    
+    .icon-btn:hover { background: rgba(255,255,255,0.1); opacity: 1; }
+    .icon-btn.active { opacity: 1; color: var(--accent); background: rgba(255,255,255,0.05); }
+    .icon-btn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; }
+
+    #titleInput {
+      background: transparent; border: none; outline: none; color: inherit;
+      font-size: 24px; font-weight: 300; width: 40%; opacity: 0.8;
+      font-family: var(--font);
+    }
+
+    #editor {
+      flex: 1; background: transparent; border: none; outline: none; resize: none;
+      color: inherit; font-size: 18px; line-height: 2.2; letter-spacing: 0.5px;
+      padding: 10px 0; caret-color: var(--accent); font-family: var(--font);
+    }
+    #editor::placeholder, #titleInput::placeholder { color: currentColor; opacity: 0.2; }
+
+    .status-bar {
+      display: flex; justify-content: center; gap: 24px; font-size: 12px;
+      opacity: 0.3; padding-top: 16px; font-weight: 300; letter-spacing: 1px;
+    }
+    .status-item { display: flex; align-items: center; gap: 6px; transition: opacity 0.3s; }
+    .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); transition: background 0.3s; }
+
+    .modal-overlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.6); backdrop-filter: blur(4px);
+      z-index: 100; display: flex; align-items: center; justify-content: center;
+      opacity: 0; pointer-events: none; transition: opacity 0.3s;
+    }
+    .modal-overlay.show { opacity: 1; pointer-events: auto; }
+    .modal-content {
+      background: var(--panel-bg); border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 16px; width: 90%; max-width: 600px; max-height: 80vh;
+      display: flex; flex-direction: column; overflow: hidden;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+    }
+    .modal-header {
+      padding: 20px 24px; border-bottom: 1px solid rgba(255,255,255,0.05);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .modal-header h3 { font-size: 16px; font-weight: 400; opacity: 0.9; }
+    .modal-body { padding: 12px 24px; overflow-y: auto; flex: 1; }
+    .draft-item {
+      padding: 16px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05);
+      margin-bottom: 12px; transition: background 0.2s; cursor: pointer;
+    }
+    .draft-item:hover { background: rgba(255,255,255,0.05); }
+    .draft-title { font-size: 15px; margin-bottom: 6px; font-weight: 500; }
+    .draft-meta { font-size: 12px; opacity: 0.5; display: flex; justify-content: space-between; }
+    .draft-actions { display: flex; gap: 8px; margin-top: 12px; }
+    .draft-actions button {
+      background: transparent; border: 1px solid rgba(255,255,255,0.2);
+      color: var(--text); border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+    }
+    .draft-actions button:hover { background: rgba(255,255,255,0.1); }
+    .draft-actions button.delete { border-color: rgba(255,80,80,0.3); color: #ff8888; }
+    .empty-state { text-align: center; padding: 40px 0; opacity: 0.4; font-size: 14px; }
+  </style>
+</head>
+<body>
+
+  <canvas id="scene-canvas"></canvas>
+
+  <div class="layout">
+    <div class="editor-container">
+      
+      <header class="toolbar hide-on-zen">
+        <input id="titleInput" placeholder="无标题" autocomplete="off" />
+        <div class="tools">
+          <button class="icon-btn" id="bgNoiseBtn" title="切换背景白噪音">
+            <svg viewBox="0 0 24 24"><path d="M2 12h4l3-9 5 18 3-9h5"></path></svg>
+          </button>
+          <button class="icon-btn" id="soundBtn" title="按键反馈音">
+            <svg viewBox="0 0 24 24"><path d="M12 3v18M8 8v8M16 8v8M4 11v2M20 11v2"></path></svg>
+          </button>
+          <button class="icon-btn" id="themeBtn" title="切换场景">
+            <svg viewBox="0 0 24 24"><path d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>
+          </button>
+          
+          <div style="width: 1px; height: 16px; background: rgba(255,255,255,0.2); margin: 0 4px;"></div>
+          <button class="icon-btn" id="saveBtn" title="保存为新草稿">
+            <svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"></path><path d="M17 21v-8H7v8"></path><path d="M7 3v5h8"></path></svg>
+          </button>
+          <button class="icon-btn" id="draftsBtn" title="打开草稿箱">
+            <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+          </button>
+          <button class="icon-btn" id="exportTxtBtn" title="导出 TXT">
+            <svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"></path><path d="M14 3v5h5"></path><path d="M10 12h6M12 16v-4M16 16v-4"></path></svg>
+          </button>
+          <button class="icon-btn" id="exportWordBtn" title="导出 Word">
+            <svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"></path><path d="M14 3v5h5"></path><path d="M9 12l1.5 4 1.5-4 1.5 4 1.5-4"></path></svg>
+          </button>
+        </div>
+      </header>
+
+      <textarea id="editor" placeholder="开始"></textarea>
+
+      <footer class="status-bar hide-on-zen">
+        <div class="status-item"><span class="status-dot"></span><span id="wordCount">0</span> WORDS</div>
+        <div class="status-item"><span class="status-dot" id="saveDot" style="background: #4ade80;"></span><span id="saveStatus">AUTO-SAVED</span></div>
+        <div class="status-item" id="sceneStatus">SCENE: RAIN</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="draftsModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>我的草稿箱</h3>
+        <button class="icon-btn" id="closeDraftsBtn"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"></path></svg></button>
+      </div>
+      <div class="modal-body" id="draftsList">
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const editor = document.getElementById('editor');
+    const titleInput = document.getElementById('titleInput');
+    let autoSaveTimer;
+
+    function loadCurrentSession() {
+      titleInput.value = localStorage.getItem('writer_current_title') || '';
+      editor.value = localStorage.getItem('writer_current_content') || '';
+      updateWordCount();
+    }
+    loadCurrentSession();
+
+    function autoSave() {
+      localStorage.setItem('writer_current_title', titleInput.value);
+      localStorage.setItem('writer_current_content', editor.value);
+      showStatus("AUTO-SAVED", 2000, "success");
+    }
+
+    function showStatus(msg, timeout = 0, type = "normal") {
+       const saveStatus = document.getElementById('saveStatus');
+       const saveDot = document.getElementById('saveDot');
+       saveStatus.textContent = msg;
+       if(type === "success") saveDot.style.background = "#4ade80";
+       else if(type === "error") saveDot.style.background = "#f87171";
+       else if(type === "sync") saveDot.style.background = "#fbbf24";
+       else saveDot.style.background = "var(--accent)";
+
+       if (timeout > 0) {
+          setTimeout(() => { 
+            saveStatus.textContent = "READY"; 
+            saveDot.style.background = "var(--accent)";
+          }, timeout);
+       }
+    }
+
+    document.getElementById('saveBtn').addEventListener('click', () => {
+      if(!editor.value.trim()) return showStatus("内容为空，无需保存", 2000, "error");
+      const drafts = JSON.parse(localStorage.getItem('writer_drafts') || '[]');
+      const newDraft = {
+        id: Date.now(),
+        title: titleInput.value.trim() || '无标题草稿',
+        content: editor.value,
+        wordCount: document.getElementById('wordCount').textContent,
+        date: new Date().toLocaleString()
+      };
+      drafts.unshift(newDraft);
+      localStorage.setItem('writer_drafts', JSON.stringify(drafts));
+      showStatus("已保存至草稿箱", 3000, "success");
+    });
+
+    const draftsModal = document.getElementById('draftsModal');
+    document.getElementById('draftsBtn').addEventListener('click', () => {
+      renderDrafts();
+      draftsModal.classList.add('show');
+    });
+    document.getElementById('closeDraftsBtn').addEventListener('click', () => {
+      draftsModal.classList.remove('show');
+    });
+
+    function renderDrafts() {
+      const list = document.getElementById('draftsList');
+      const drafts = JSON.parse(localStorage.getItem('writer_drafts') || '[]');
+      if(drafts.length === 0) {
+        list.innerHTML = '<div class="empty-state">草稿箱空空如也</div>';
+        return;
+      }
+      list.innerHTML = drafts.map(d => `
+        <div class="draft-item" data-id="${d.id}">
+          <div class="draft-title">${d.title}</div>
+          <div class="draft-meta"><span>${d.date}</span><span>${d.wordCount} 字</span></div>
+          <div class="draft-actions">
+            <button onclick="loadDraft(${d.id})">加载</button>
+            <button class="delete" onclick="deleteDraft(${d.id}, event)">删除</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    window.loadDraft = (id) => {
+      const drafts = JSON.parse(localStorage.getItem('writer_drafts') || '[]');
+      const d = drafts.find(x => x.id === id);
+      if(d) {
+        titleInput.value = d.title === '无标题草稿' ? '' : d.title;
+        editor.value = d.content;
+        autoSave(); updateWordCount();
+        draftsModal.classList.remove('show');
+        showStatus("草稿已加载", 2000, "success");
+      }
+    };
+
+    window.deleteDraft = (id, e) => {
+      e.stopPropagation();
+      let drafts = JSON.parse(localStorage.getItem('writer_drafts') || '[]');
+      drafts = drafts.filter(x => x.id !== id);
+      localStorage.setItem('writer_drafts', JSON.stringify(drafts));
+      renderDrafts();
+    };
+
+    function getExportFilename(ext) {
+      const rawTitle = (titleInput.value || '').trim();
+      const safeTitle = (rawTitle || '无标题').replace(/[\\/:*?"<>|]/g, '_');
+      return `${safeTitle}.${ext}`;
+    }
+
+    function exportText() {
+      const content = editor.value || '';
+      if (!content.trim()) return showStatus("内容为空，无法导出", 2000, "error");
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      downloadBlob(blob, getExportFilename('txt'));
+      showStatus("已导出 TXT", 2000, "success");
+    }
+
+    function exportWord() {
+      const content = editor.value || '';
+      if (!content.trim()) return showStatus("内容为空，无法导出", 2000, "error");
+      const title = (titleInput.value || '').trim() || '无标题';
+      const escapedTitle = title
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      const escapedContent = content
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br>');
+      const docHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body><h1>${escapedTitle}</h1><p>${escapedContent}</p></body></html>`;
+      const blob = new Blob([docHtml], { type: 'application/msword;charset=utf-8' });
+      downloadBlob(blob, getExportFilename('doc'));
+      showStatus("已导出 Word", 2000, "success");
+    }
+
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    document.getElementById('exportTxtBtn').addEventListener('click', exportText);
+    document.getElementById('exportWordBtn').addEventListener('click', exportWord);
+
+    let zenTimer;
+    function enterZenMode() { document.body.classList.add('zen-mode'); }
+    function exitZenMode() { document.body.classList.remove('zen-mode'); }
+    function handleInput() {
+      enterZenMode();
+      clearTimeout(zenTimer); clearTimeout(autoSaveTimer);
+      zenTimer = setTimeout(exitZenMode, 3000);
+      autoSaveTimer = setTimeout(autoSave, 1500);
+      updateWordCount();
+    }
+    editor.addEventListener('input', handleInput);
+    titleInput.addEventListener('input', handleInput);
+    window.addEventListener('mousemove', () => {
+      exitZenMode(); clearTimeout(zenTimer);
+      if (document.activeElement === editor || document.activeElement === titleInput) zenTimer = setTimeout(enterZenMode, 3000);
+    });
+    function updateWordCount() { document.getElementById('wordCount').textContent = editor.value.trim() ? editor.value.trim().replace(/\s+/g, "").length : 0; }
+
+    let audioCtx = null;
+    const asmrModes = ['OFF', 'TYPE', 'SOFT'];
+    let currentAsmrModeIdx = 0;
+    let bgNoiseNode = null;
+    let bgNoiseGain = null;
+    let bgLfoNode = null;
+    
+    const bgModes = ['OFF', 'RAIN', 'WAVES', 'WIND', 'FIRE', 'BROWN', 'PINK', 'STREAM', 'CAFE'];
+    let currentBgModeIdx = 0;
+
+    document.getElementById('soundBtn').addEventListener('click', (e) => {
+      initAudio();
+      currentAsmrModeIdx = (currentAsmrModeIdx + 1) % asmrModes.length;
+      const mode = asmrModes[currentAsmrModeIdx];
+      e.currentTarget.classList.toggle('active', mode !== 'OFF');
+      showStatus(`ASMR: ${mode}`, 2000);
+      if (mode !== 'OFF') playKeystroke('KeyA');
+    });
+
+    editor.addEventListener('keydown', (e) => {
+      const mode = asmrModes[currentAsmrModeIdx];
+      if (mode === 'OFF' || !audioCtx) return;
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.key.length > 1 && !['Enter', 'Backspace', 'Space'].includes(e.key))) return;
+      playKeystroke(e.code, mode);
+    });
+
+    function initAudio() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+
+    function playKeystroke(code, mode = asmrModes[currentAsmrModeIdx]) {
+      const click = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const filter = audioCtx.createBiquadFilter();
+      if (mode === 'SOFT') {
+        click.type = "sine";
+        if (code === 'Space' || code === 'Enter') { click.frequency.value = 110; filter.frequency.value = 900; } 
+        else if (code === 'Backspace' || code === 'Delete') { click.frequency.value = 135; filter.frequency.value = 1100; } 
+        else { click.frequency.value = 220 + Math.random() * 120; filter.frequency.value = 2200; }
+        filter.type = "lowpass";
+      } else {
+        click.type = "triangle";
+        if (code === 'Space' || code === 'Enter') { click.frequency.value = 85; filter.frequency.value = 700; } 
+        else if (code === 'Backspace' || code === 'Delete') { click.frequency.value = 105; filter.frequency.value = 1000; } 
+        else { click.frequency.value = 160 + Math.random() * 80; filter.frequency.value = 1800; }
+        filter.type = "lowpass";
+      }
+      click.connect(filter); filter.connect(gain); gain.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+      gain.gain.setValueAtTime(0, now);
+      if (mode === 'SOFT') {
+        gain.gain.linearRampToValueAtTime(0.2, now + 0.006);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        click.start(now); click.stop(now + 0.12);
+      } else {
+        gain.gain.linearRampToValueAtTime(0.36, now + 0.004);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+        click.start(now); click.stop(now + 0.09);
+      }
+    }
+
+    document.getElementById('bgNoiseBtn').addEventListener('click', (e) => {
+      initAudio();
+      currentBgModeIdx = (currentBgModeIdx + 1) % bgModes.length;
+      const mode = bgModes[currentBgModeIdx];
+      e.currentTarget.classList.toggle('active', mode !== 'OFF');
+      showStatus(`NOISE: ${mode}`, 2000);
+      playBgNoise(mode);
+    });
+
+    function createNoiseBuffer(type = 'WHITE') {
+      // 更长的循环片段可减少循环接缝处的听感突兀
+      const bufferSize = audioCtx.sampleRate * 8;
+      const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+      const output = buffer.getChannelData(0);
+      let lastOut = 0;
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < bufferSize; i++) {
+        let white = Math.random() * 2 - 1;
+        if (type === 'BROWN') {
+          output[i] = (lastOut + (0.02 * white)) / 1.02;
+          lastOut = output[i];
+          output[i] *= 3.5; 
+        } else if (type === 'PINK') {
+          // Paul Kellet 粉噪近似
+          b0 = 0.99886 * b0 + white * 0.0555179;
+          b1 = 0.99332 * b1 + white * 0.0750759;
+          b2 = 0.96900 * b2 + white * 0.1538520;
+          b3 = 0.86650 * b3 + white * 0.3104856;
+          b4 = 0.55000 * b4 + white * 0.5329522;
+          b5 = -0.7616 * b5 - white * 0.0168980;
+          const pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
+          b6 = white * 0.115926;
+          output[i] = pink * 0.11;
+        } else {
+          output[i] = white;
+        }
+      }
+      return buffer;
+    }
+
+    function stopCurrentBgNoise(fadeOutSeconds = 0.2) {
+      if (!audioCtx || !bgNoiseNode || !bgNoiseGain) return;
+      const oldNoiseNode = bgNoiseNode;
+      const oldNoiseGain = bgNoiseGain;
+      const oldLfoNode = bgLfoNode;
+
+      bgNoiseNode = null;
+      bgNoiseGain = null;
+      bgLfoNode = null;
+
+      const now = audioCtx.currentTime;
+      const safeCurrentGain = Math.max(0.0001, oldNoiseGain.gain.value || 0.0001);
+      oldNoiseGain.gain.cancelScheduledValues(now);
+      oldNoiseGain.gain.setValueAtTime(safeCurrentGain, now);
+      oldNoiseGain.gain.exponentialRampToValueAtTime(0.0001, now + fadeOutSeconds);
+      oldNoiseNode.stop(now + fadeOutSeconds + 0.03);
+      if (oldLfoNode) {
+        oldLfoNode.stop(now + fadeOutSeconds + 0.03);
+        oldLfoNode.disconnect();
+      }
+      setTimeout(() => {
+        oldNoiseNode.disconnect();
+        oldNoiseGain.disconnect();
+      }, (fadeOutSeconds + 0.08) * 1000);
+    }
+
+    function playBgNoise(mode) {
+      stopCurrentBgNoise(0.22);
+      if (mode === 'OFF' || !audioCtx) {
+        return;
+      }
+
+      bgNoiseNode = audioCtx.createBufferSource();
+      if (mode === 'BROWN') bgNoiseNode.buffer = createNoiseBuffer('BROWN');
+      else if (mode === 'PINK') bgNoiseNode.buffer = createNoiseBuffer('PINK');
+      else bgNoiseNode.buffer = createNoiseBuffer('WHITE');
+      bgNoiseNode.loop = true;
+
+      const filter = audioCtx.createBiquadFilter();
+      bgNoiseGain = audioCtx.createGain();
+      const now = audioCtx.currentTime;
+      let targetGain = 0.04;
+
+      if (mode === 'RAIN') {
+        filter.type = 'lowpass'; filter.frequency.value = 1200;
+        targetGain = 0.05;
+      } else if (mode === 'WAVES') {
+        filter.type = 'lowpass'; filter.frequency.value = 600;
+        targetGain = 0.02;
+        bgLfoNode = audioCtx.createOscillator();
+        bgLfoNode.frequency.value = 0.15;
+        const lfoGain = audioCtx.createGain();
+        lfoGain.gain.value = 0.03;
+        bgLfoNode.connect(lfoGain); lfoGain.connect(bgNoiseGain.gain);
+        bgLfoNode.start();
+      } else if (mode === 'WIND') {
+        filter.type = 'bandpass'; filter.frequency.value = 800; filter.Q.value = 0.5;
+        targetGain = 0.04;
+      } else if (mode === 'FIRE') {
+        filter.type = 'lowpass'; filter.frequency.value = 400;
+        targetGain = 0.06;
+        bgLfoNode = audioCtx.createOscillator();
+        bgLfoNode.frequency.value = 8;
+        const lfoGain = audioCtx.createGain();
+        lfoGain.gain.value = 0.02;
+        bgLfoNode.connect(lfoGain); lfoGain.connect(bgNoiseGain.gain);
+        bgLfoNode.start();
+      } else if (mode === 'BROWN') {
+        filter.type = 'lowpass'; filter.frequency.value = 400;
+        targetGain = 0.04;
+      } else if (mode === 'PINK') {
+        filter.type = 'lowpass'; filter.frequency.value = 900;
+        targetGain = 0.038;
+      } else if (mode === 'STREAM') {
+        filter.type = 'bandpass'; filter.frequency.value = 1400; filter.Q.value = 0.8;
+        targetGain = 0.028;
+        bgLfoNode = audioCtx.createOscillator();
+        bgLfoNode.frequency.value = 0.28;
+        const lfoGain = audioCtx.createGain();
+        lfoGain.gain.value = 0.012;
+        bgLfoNode.connect(lfoGain); lfoGain.connect(filter.frequency);
+        bgLfoNode.start();
+      } else if (mode === 'CAFE') {
+        filter.type = 'highpass'; filter.frequency.value = 250;
+        targetGain = 0.02;
+      }
+
+      bgNoiseNode.connect(filter);
+      filter.connect(bgNoiseGain);
+      bgNoiseGain.connect(audioCtx.destination);
+      bgNoiseGain.gain.setValueAtTime(0.0001, now);
+      bgNoiseGain.gain.exponentialRampToValueAtTime(targetGain, now + 0.2);
+      bgNoiseNode.start(now);
+    }
+
+    const canvas = document.getElementById('scene-canvas');
+    const ctx = canvas.getContext('2d');
+    let particles = [];
+    const scenes = ['RAIN', 'FOREST', 'NIGHT', 'SNOW', 'OCEAN', 'MINIMAL'];
+    let currentSceneIdx = 0;
+    let animationId;
+
+    function resizeCanvas() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+    window.addEventListener('resize', resizeCanvas); resizeCanvas();
+
+    document.getElementById('themeBtn').addEventListener('click', () => {
+      currentSceneIdx = (currentSceneIdx + 1) % scenes.length;
+      switchScene(scenes[currentSceneIdx]);
+    });
+
+    function switchScene(sceneName) {
+      cancelAnimationFrame(animationId);
+      particles = [];
+      const root = document.documentElement;
+      document.getElementById('sceneStatus').textContent = `SCENE: ${sceneName}`;
+
+      if (sceneName === 'RAIN') {
+        document.body.style.background = "radial-gradient(1200px 800px at 20% 20%, #131c2c, #0c121d)";
+        root.style.setProperty('--text', '#e7ecf5'); root.style.setProperty('--accent', '#9fb5d6');
+        root.style.setProperty('--panel-bg', 'rgba(15, 23, 36, 0.85)');
+        for (let i = 0; i < (window.innerWidth < 768 ? 40 : 100); i++) {
+          particles.push({ x: Math.random() * canvas.width, y: Math.random() * canvas.height, len: Math.random() * 15 + 10, speed: Math.random() * 5 + 7, op: Math.random() * 0.25 + 0.05 });
+        }
+        drawRain();
+      } 
+      else if (sceneName === 'FOREST') {
+        document.body.style.background = "radial-gradient(1200px 800px at 80% 20%, #1a2f23, #0b140e)";
+        root.style.setProperty('--text', '#e2f0e6'); root.style.setProperty('--accent', '#6ee7b7');
+        root.style.setProperty('--panel-bg', 'rgba(11, 20, 14, 0.85)');
+        for (let i = 0; i < 60; i++) {
+          particles.push({ x: Math.random() * canvas.width, y: Math.random() * canvas.height, r: Math.random() * 1.5 + 0.5, vx: (Math.random()-0.5)*0.5, vy: (Math.random()-0.5)*0.5, op: Math.random() });
+        }
+        drawForest();
+      }
+      else if (sceneName === 'NIGHT') {
+        document.body.style.background = "radial-gradient(800px 800px at 50% 100%, #1e1b4b, #000000)";
+        root.style.setProperty('--text', '#e0e7ff'); root.style.setProperty('--accent', '#c7d2fe');
+        root.style.setProperty('--panel-bg', 'rgba(0, 0, 0, 0.85)');
+        for (let i = 0; i < 150; i++) {
+          particles.push({ x: Math.random() * canvas.width, y: Math.random() * canvas.height, r: Math.random() * 1.2 + 0.2, op: Math.random(), blink: Math.random() * 0.02 + 0.01 });
+        }
+        drawNight();
+      }
+      else if (sceneName === 'SNOW') {
+        document.body.style.background = "radial-gradient(1200px 800px at 50% 0%, #1e293b, #0f172a)";
+        root.style.setProperty('--text', '#f8fafc'); root.style.setProperty('--accent', '#cbd5e1');
+        root.style.setProperty('--panel-bg', 'rgba(15, 23, 42, 0.85)');
+        for (let i = 0; i < 120; i++) {
+          particles.push({ x: Math.random() * canvas.width, y: Math.random() * canvas.height, r: Math.random() * 2 + 1, speed: Math.random() * 2 + 1, drift: Math.random() * Math.PI * 2 });
+        }
+        drawSnow();
+      }
+      else if (sceneName === 'OCEAN') {
+        document.body.style.background = "radial-gradient(1200px 800px at 50% 100%, #0c4a6e, #020617)";
+        root.style.setProperty('--text', '#e0f2fe'); root.style.setProperty('--accent', '#7dd3fc');
+        root.style.setProperty('--panel-bg', 'rgba(2, 6, 23, 0.85)');
+        for (let i = 0; i < 60; i++) {
+          particles.push({ x: Math.random() * canvas.width, y: Math.random() * canvas.height, r: Math.random() * 3 + 1, speed: Math.random() * 2 + 1, drift: Math.random() * Math.PI * 2 });
+        }
+        drawOcean();
+      }
+      else if (sceneName === 'MINIMAL') {
+        document.body.style.background = "#faf9f6";
+        root.style.setProperty('--text', '#333333'); root.style.setProperty('--accent', '#888888');
+        root.style.setProperty('--panel-bg', 'rgba(255, 255, 255, 0.95)');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+    }
+
+    function drawRain() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.lineWidth = 1; ctx.lineCap = 'round';
+      for (let p of particles) {
+        ctx.strokeStyle = `rgba(186, 230, 253, ${p.op})`;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x, p.y + p.len); ctx.stroke();
+        p.y += p.speed;
+        if (p.y > canvas.height) { p.y = -p.len; p.x = Math.random() * canvas.width; }
+      }
+      animationId = requestAnimationFrame(drawRain);
+    }
+
+    function drawForest() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (let p of particles) {
+        ctx.fillStyle = `rgba(167, 243, 208, ${Math.sin(p.op) * 0.5 + 0.3})`;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+        p.x += p.vx; p.y += p.vy; p.op += 0.05;
+        if (p.x < 0 || p.x > canvas.width) p.vx *= -1;
+        if (p.y < 0 || p.y > canvas.height) p.vy *= -1;
+      }
+      animationId = requestAnimationFrame(drawForest);
+    }
+
+    function drawNight() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (let p of particles) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${Math.abs(Math.sin(p.op))})`;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+        p.op += p.blink;
+      }
+      animationId = requestAnimationFrame(drawNight);
+    }
+
+    function drawSnow() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+      for (let p of particles) {
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+        p.y += p.speed;
+        p.x += Math.sin(p.drift) * 0.5;
+        p.drift += 0.02;
+        if (p.y > canvas.height) { p.y = -5; p.x = Math.random() * canvas.width; }
+      }
+      animationId = requestAnimationFrame(drawSnow);
+    }
+
+    function drawOcean() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.4)';
+      ctx.lineWidth = 1;
+      for (let p of particles) {
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.stroke();
+        p.y -= p.speed;
+        p.x += Math.sin(p.drift) * 0.5;
+        p.drift += 0.02;
+        if (p.y < -10) { p.y = canvas.height + 10; p.x = Math.random() * canvas.width; }
+      }
+      animationId = requestAnimationFrame(drawOcean);
+    }
+
+    switchScene('RAIN');
+
+  </script>
+</body>
+</html>
